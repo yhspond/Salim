@@ -139,3 +139,33 @@ body::before{content:"";position:fixed;left:0;right:0;top:0;height:var(--safe-t)
 .qclear{width:20px;height:20px;border-radius:50%;background:#AEAEB2;color:#fff;font-size:11px;line-height:20px;text-align:center}
 .tagline{margin-top:10px;min-height:40px;display:flex;align-items:center;justify-content:center;font-size:13px;color:var(--sub)}
 .field textarea{min-height:48px;overflow:hidden;line-height:1.45}
+
+/* 보기 전환 · 그룹 */
+.groupseg{display:flex;margin:6px 0 4px}.groupseg button{flex:1;padding:7px 0;font-size:14px}
+.grp{margin-bottom:14px}
+.grph{display:flex;align-items:center;gap:8px;width:100%;padding:10px 4px 8px;font-size:17px;font-weight:700;text-align:left}
+.grph span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.grph small{font-size:13px;font-weight:600;color:var(--sub);background:#E3E3E8;border-radius:999px;padding:1px 8px}
+.grph i{font-style:normal;color:var(--sub);transition:transform .2s}.grph i.closed{transform:rotate(-90deg)}
+/* 평면도 */
+.plan{position:relative;width:100%;border-radius:16px;overflow:hidden;background:#fff;margin:8px 0 6px;box-shadow:0 1px 8px rgba(0,0,0,.05);user-select:none;-webkit-user-select:none}
+.plan img{display:block;width:100%;height:auto;pointer-events:none}
+.plan.placing{outline:3px solid var(--accent);outline-offset:-3px}
+.pin{position:absolute;transform:translate(-50%,-50%);background:rgba(28,28,30,.86);color:#fff;font-size:12px;font-weight:600;padding:4px 8px;border-radius:999px;white-space:nowrap;display:flex;align-items:center;gap:4px;box-shadow:0 2px 6px rgba(0,0,0,.25)}
+.pin.room{background:rgba(62,122,95,.92)}
+.pin.on{background:#D9822B;z-index:2}
+.pin.empty{opacity:.55}
+.pin i{font-style:normal;background:#fff;color:var(--ink);border-radius:999px;min-width:18px;height:18px;line-height:18px;text-align:center;font-size:11px;padding:0 4px}
+.planadd{display:flex;flex-direction:column;align-items:center;gap:6px;width:100%;padding:26px 16px;border:1.5px dashed #c9c9ce;border-radius:16px;background:#fff;text-align:center}
+.planadd small{color:var(--sub);font-size:13px;line-height:1.5}
+.planhint{display:block;width:100%;text-align:left;margin:8px 0 4px;padding:12px 14px;border-radius:12px;background:var(--accent-soft);color:var(--accent);font-size:14px}
+.banner{display:flex;align-items:center;gap:6px;background:var(--warn-soft);color:#8a5216;border-radius:12px;padding:8px 12px;font-size:14px;margin-bottom:6px}
+.banner .textbtn{margin-left:auto;padding:0}
+.row.sub{min-height:46px;padding-left:28px}
+.row.sub .tx span{font-size:15px}
+.row.addspot{color:var(--accent);min-height:40px}
+.row .end small{font-size:13px;color:var(--sub);margin-left:4px}
+.picker .spots{margin-top:8px}
+.picker .spots:empty{display:none}
+.picker .spots .chip{background:var(--accent-soft);color:var(--accent)}
+.picker .spots .chip.on{background:var(--accent);color:#fff}

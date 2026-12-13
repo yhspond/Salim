@@ -3,6 +3,7 @@ import { DEFAULT_CATEGORIES, DEFAULT_UNITS, DEFAULT_LOCATIONS } from './dict.js'
 import * as R from './recognize.js';
 import { AI_MODELS, DEFAULT_MODEL } from './dict.js';
 const loadAI = () => import('./ai.js');
+import { createPlaces } from './places.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -20,10 +21,17 @@ const SORTS = { recent: '최신순', name: '이름순', qty: '수량 적은순',
 
 const S = {
   items: [], cats: [], units: [], locs: [], brands: [],
-  tab: 'stock', catFilter: null, q: '',
+  tab: 'stock', catFilter: null, placeFilter: null, q: '', group: localStorage.group || 'item', collapsed: new Set(JSON.parse(localStorage.collapsed || '[]')),
   sort: localStorage.sort || 'recent', view: localStorage.view || 'grid',
   catEdit: false,
 };
+const PL = createPlaces({
+  db, uid, esc, $: (a, b) => $(a, b), $$: (a, b) => $$(a, b), loadImage: R.loadImage,
+  sheet: (...a) => sheet(...a), actionSheet: (...a) => actionSheet(...a), confirmSheet: (...a) => confirmSheet(...a), toast: m => toast(m),
+  countOf: (id, deep) => S.items.filter(i => deep ? PL.covers(id, i.placeId) : i.placeId === id).length,
+  async onRenamed() { const ch = []; S.items.forEach(i => { if (i.placeId) { const l = PL.label(i.placeId); if (l !== i.location) { i.location = l; ch.push(i); } } }); if (ch.length) await db.putMany('items', ch); },
+  async onDeleted(ids) { const ch = S.items.filter(i => ids.includes(i.placeId)); ch.forEach(i => { i.placeId = null; i.location = ''; }); if (ch.length) await db.putMany('items', ch); if (ids.includes(S.placeFilter)) S.placeFilter = null; },
+});
 const urls = new Map();
 function photoUrl(it) {
   if (!it.photo) return null;
@@ -41,7 +49,11 @@ async function init() {
   }
   S.items = await db.all('items');
   S.units = await db.meta('units', DEFAULT_UNITS);
-  S.locs = await db.meta('locations', DEFAULT_LOCATIONS);
+  await PL.load(DEFAULT_LOCATIONS);
+  // 예전 글자 위치 → 위치 id 연결
+  const mig = S.items.filter(i => i.location && !i.placeId && PL.findByLabel(i.location));
+  mig.forEach(i => { i.placeId = PL.findByLabel(i.location); i.location = PL.label(i.placeId); });
+  if (mig.length) await db.putMany('items', mig);
   S.brands = await db.meta('brands', []);
   S.title = await db.meta('title', '우리집');
   S.ai = await db.meta('ai', { key: '', model: DEFAULT_MODEL, auto: false });
@@ -85,6 +97,7 @@ function render() {
 function filtered() {
   let list = S.items.slice();
   if (S.catFilter) list = list.filter(i => i.categoryId === S.catFilter);
+  if (S.placeFilter) list = list.filter(i => PL.covers(S.placeFilter, i.placeId));
   if (S.q) {
     const q = S.q.toLowerCase();
     const words = q.split(/\s+/).filter(Boolean);
@@ -115,9 +128,13 @@ function renderStock() {
       <button class="iconbtn accent" id="addManual" aria-label="직접 추가">${ICON.plus}</button>
     </div>
     <h1>${cat ? esc(cat.emoji + ' ' + cat.name) : esc(mainTitle())}</h1>
+    <div class="seg groupseg" id="groupSeg">${[['item', '품목'], ['cat', '카테고리'], ['loc', '위치']].map(([k, v]) => `<button data-g="${k}" class="${S.group === k ? 'on' : ''}">${v}</button>`).join('')}</div>
+    ${S.group === 'loc' && PL.P.planUrl ? `<div id="homePlan">${PL.planHTML({ counts: placeCounts(), selected: S.placeFilter })}</div>` : ''}
+    ${S.group === 'loc' && !PL.P.planUrl ? `<button class="planhint" id="planHint">📐 평면도를 넣으면 여기서 위치별로 물건을 찾을 수 있어요 ›</button>` : ''}
     <div class="sticky">
       <label class="search">${ICON.search}<input id="q" type="search" enterkeyhint="search" placeholder="이름·브랜드·위치·메모 검색" value="${esc(S.q)}"><button id="qClear" class="qclear" ${S.q ? '' : 'hidden'} aria-label="지우기">✕</button></label>
-      <div class="chips" id="catChips">
+      ${S.placeFilter ? `<div class="chips"><button class="chip on" id="placeClear">📍 ${esc(PL.label(S.placeFilter))} ✕</button></div>` : ''}
+      <div class="chips" id="catChips" ${S.group === 'item' ? '' : 'hidden'}>
         <button class="chip ${!S.catFilter ? 'on' : ''}" data-c="">전체 ${S.items.length}</button>
         ${S.cats.map(c => { const n = S.items.filter(i => i.categoryId === c.id).length; return n ? `<button class="chip ${S.catFilter === c.id ? 'on' : ''}" data-c="${c.id}">${esc(c.emoji)} ${esc(c.name)} ${n}</button>` : ''; }).join('')}
       </div>
@@ -132,6 +149,10 @@ function renderStock() {
   q.addEventListener('keydown', e => { if (e.key === 'Enter') q.blur(); });
   $('#qClear').onclick = e => { e.preventDefault(); S.q = ''; q.value = ''; $('#qClear').hidden = true; renderResults(); q.focus(); };
   $$('#catChips .chip').forEach(b => b.onclick = () => { S.catFilter = b.dataset.c || null; render(); });
+  $$('#groupSeg [data-g]').forEach(b => b.onclick = () => { S.group = localStorage.group = b.dataset.g; if (S.group !== 'item') S.catFilter = null; if (S.group !== 'loc') S.placeFilter = null; render(); });
+  if ($('#placeClear')) $('#placeClear').onclick = () => { S.placeFilter = null; render(); };
+  if ($('#planHint')) $('#planHint').onclick = () => PL.openManager(render);
+  if ($('#homePlan')) PL.bindPlan($('#homePlan'), { onPin: id => { S.placeFilter = S.placeFilter === id ? null : id; render(); if (S.placeFilter) $('#results').scrollIntoView({ behavior: 'smooth' }); } });
   renderResults();
 }
 
@@ -139,9 +160,34 @@ function renderResults() {
   const list = filtered();
   $('#results').innerHTML = `
     <div class="bar"><span>${S.q ? `‘${esc(S.q)}’ 검색 결과 ` : ''}${list.length}개 물품</span><button id="sortBtn">${SORTS[S.sort]} ⇅</button></div>
-    ${!list.length ? emptyHTML() : S.view === 'grid' ? `<div class="grid">${list.map(cardHTML).join('')}</div>` : `<div class="list">${list.map(rowHTML).join('')}</div>`}`;
+    ${!list.length ? emptyHTML() : S.group === 'item' ? itemsHTML(list) : groupsHTML(list)}`;
+  $$('[data-grp]', $('#results')).forEach(h => h.onclick = () => {
+    const k = h.dataset.grp; S.collapsed.has(k) ? S.collapsed.delete(k) : S.collapsed.add(k);
+    localStorage.collapsed = JSON.stringify([...S.collapsed]); renderResults();
+  });
   $('#sortBtn').onclick = () => actionSheet('정렬', Object.entries(SORTS).map(([k, v]) => ({ label: (S.sort === k ? '✓ ' : '') + v, fn: () => { S.sort = localStorage.sort = k; renderResults(); } })));
   bindItemEvents($('#results'));
+}
+
+const itemsHTML = list => S.view === 'grid' ? `<div class="grid">${list.map(cardHTML).join('')}</div>` : `<div class="list">${list.map(rowHTML).join('')}</div>`;
+function placeCounts() {
+  const c = {};
+  for (const i of S.items) if (i.placeId) { c[i.placeId] = (c[i.placeId] || 0) + 1; const r = PL.spot(i.placeId)?.roomId; if (r) c[r] = (c[r] || 0) + 1; }
+  return c;
+}
+function groupsHTML(list) {
+  const groups = [];
+  if (S.group === 'cat') {
+    for (const c of S.cats) { const its = list.filter(i => i.categoryId === c.id); if (its.length) groups.push({ key: 'c:' + c.id, title: `${c.emoji} ${c.name}`, its }); }
+    const rest = list.filter(i => !catOf(i.categoryId)); if (rest.length) groups.push({ key: 'c:none', title: '미분류', its: rest });
+  } else {
+    for (const id of PL.ordered()) { const its = list.filter(i => i.placeId === id); if (its.length) groups.push({ key: 'p:' + id, title: (PL.spot(id) ? '📍 ' : '🏠 ') + PL.label(id), its }); }
+    const rest = list.filter(i => !i.placeId || !PL.get(i.placeId)); if (rest.length) groups.push({ key: 'p:none', title: '위치 미지정', its: rest });
+  }
+  return groups.map(g => {
+    const closed = S.collapsed.has(g.key);
+    return `<section class="grp"><button class="grph" data-grp="${esc(g.key)}"><span>${esc(g.title)}</span><small>${g.its.length}</small><i class="${closed ? 'closed' : ''}">⌄</i></button>${closed ? '' : itemsHTML(g.its)}</section>`;
+  }).join('');
 }
 
 function emptyHTML() {
@@ -334,7 +380,7 @@ async function renderSettings() {
 
     <div class="section-h">관리</div>
     <div class="list">
-      <button class="row plain" id="sLoc"><div class="tx"><b>보관 위치</b><small>${esc(S.locs.join(', '))}</small></div><span class="end">${ICON.chev}</span></button>
+      <button class="row plain" id="sLoc"><div class="tx"><b>보관 위치 · 평면도</b><small>${PL.P.planUrl ? '평면도 있음 · ' : ''}방 ${PL.P.rooms.length}개 · 세부 위치 ${PL.P.spots.length}개</small></div><span class="end">${ICON.chev}</span></button>
       <button class="row plain" id="sUnit"><div class="tx"><b>단위</b><small>${esc(S.units.join(', '))}</small></div><span class="end">${ICON.chev}</span></button>
       <button class="row plain" id="sOcr"><div class="tx"><b>사진 인식 준비</b><small>인식 모델을 미리 불러와 첫 인식을 빠르게</small></div><span class="end" id="ocrState">${ICON.chev}</span></button>
     </div>
@@ -359,7 +405,7 @@ async function renderSettings() {
     $$('[data-t]', sh.el).forEach(b => b.onclick = () => { $('#tIn', sh.el).value = b.dataset.t; });
     $('#tSave', sh.el).onclick = async () => { S.title = $('#tIn', sh.el).value.trim() || '우리집'; await db.setMeta('title', S.title); sh.close(); render(); };
   };
-  $('#sLoc').onclick = () => editListSheet('보관 위치', S.locs, async v => { S.locs = v; await db.setMeta('locations', v); render(); });
+  $('#sLoc').onclick = () => PL.openManager(render);
   $('#sUnit').onclick = () => editListSheet('단위', S.units, async v => { S.units = v; await db.setMeta('units', v); render(); });
   $('#sOcr').onclick = async () => {
     const st = $('#ocrState');
@@ -435,7 +481,7 @@ function openPhotoChooser() {
 
 async function addFromPhoto(file) {
   const thumb = await R.makeThumb(file);
-  const draft = { id: uid(), name: '', brand: '', categoryId: null, qty: 1, unit: '개', minQty: 1, location: '', expiry: '', memo: '', photo: thumb, barcode: '' };
+  const draft = { id: uid(), placeId: S.placeFilter || null, name: '', brand: '', categoryId: null, qty: 1, unit: '개', minQty: 1, location: '', expiry: '', memo: '', photo: thumb, barcode: '' };
   const sh = openItemSheet(draft, { isNew: true, recognizing: true, file });
 
   // 1) 바코드: 이미 등록한 물품이면 바로 재고 추가 제안
@@ -477,7 +523,7 @@ async function addFromPhoto(file) {
 
 function openItemSheet(item, opts = {}) {
   const isNew = opts.isNew || !item;
-  const it = item ? { ...item } : { id: uid(), name: '', brand: '', categoryId: S.catFilter || null, qty: 1, unit: '개', minQty: 1, location: '', expiry: '', memo: '', photo: null, barcode: '' };
+  const it = item ? { ...item } : { id: uid(), placeId: S.placeFilter || null, name: '', brand: '', categoryId: S.catFilter || null, qty: 1, unit: '개', minQty: 1, location: '', expiry: '', memo: '', photo: null, barcode: '' };
   let fillTarget = 'name';
   let srcFile = opts.file || null;
   const units = S.units.includes(it.unit) || !it.unit ? S.units : [...S.units, it.unit];
@@ -510,7 +556,7 @@ function openItemSheet(item, opts = {}) {
 
     <div class="section-h">세부 정보</div>
     <div class="form">
-      <div class="picker"><div class="lbl">보관 위치</div><div class="chipwrap" id="fLoc">${S.locs.map(l => `<button class="chip ${it.location === l ? 'on' : ''}" data-v="${esc(l)}">${esc(l)}</button>`).join('')}</div></div>
+      ${PL.pickerHTML(it.placeId)}
       <div class="field"><label>유통기한</label><input id="fExp" type="date" value="${esc(it.expiry)}"></div>
       <div class="field"><label>바코드</label><input id="fCode" value="${esc(it.barcode)}" placeholder="자동 인식" inputmode="numeric"></div>
       <div class="field"><textarea id="fMemo" rows="2" placeholder="메모 (구매처, 가격 등)">${esc(it.memo)}</textarea></div>
@@ -533,7 +579,8 @@ function openItemSheet(item, opts = {}) {
       $$(`#${boxId} [data-v]`, el).forEach(x => x.classList.toggle('on', x.dataset.v === it[key]));
     });
   };
-  single('fCat', 'categoryId', false); single('fUnit', 'unit', false); single('fLoc', 'location');
+  single('fCat', 'categoryId', false); single('fUnit', 'unit', false);
+  PL.bindPicker(el, () => it.placeId || null, v => { it.placeId = v; });
   $('#fCat', el)._pick = v => { it.categoryId = v; };
   $('[data-newcat]', el).onclick = () => openCatSheet(null);
   $$('[data-s]', el).forEach(b => b.onclick = () => { const i = $('#' + b.dataset.s, el); i.value = fmtQty(Math.max(0, (+i.value || 0) + +b.dataset.d)); });
@@ -566,6 +613,7 @@ function openItemSheet(item, opts = {}) {
     it.expiry = $('#fExp', el).value;
     it.barcode = $('#fCode', el).value.trim();
     it.memo = $('#fMemo', el).value.trim();
+    it.location = it.placeId ? PL.label(it.placeId) : '';
     it.updatedAt = Date.now();
     if (isNew) { it.createdAt = Date.now(); it.purchasedAt = today(); }
     await db.put('items', it);
@@ -667,7 +715,7 @@ async function b64ToBlob(d) { return (await fetch(d)).blob(); }
 
 async function exportJSON() {
   const items = await Promise.all(S.items.map(async i => ({ ...i, photo: i.photo ? await blobToB64(i.photo) : null })));
-  const data = { app: 'salim', version: 1, exportedAt: new Date().toISOString(), categories: S.cats, units: S.units, locations: S.locs, brands: S.brands, items };
+  const data = { app: 'salim', version: 2, exportedAt: new Date().toISOString(), categories: S.cats, units: S.units, places: PL.exportData(), plan: PL.P.plan ? await blobToB64(PL.P.plan) : null, brands: S.brands, items };
   await saveFile(new Blob([JSON.stringify(data)], { type: 'application/json' }), `살림창고-백업-${today()}.json`);
   localStorage.lastBackup = Date.now();
 }
@@ -680,7 +728,9 @@ async function importJSON(file) {
       const items = await Promise.all(data.items.map(async i => ({ ...i, photo: i.photo ? await b64ToBlob(i.photo) : null })));
       await db.clear('items'); await db.clear('categories');
       await db.putMany('categories', data.categories); await db.putMany('items', items);
-      await db.setMeta('units', data.units); await db.setMeta('locations', data.locations); await db.setMeta('brands', data.brands || []);
+      await db.setMeta('units', data.units); await db.setMeta('brands', data.brands || []);
+      if (data.places) await PL.importData(data.places, data.plan ? await b64ToBlob(data.plan) : null);
+      else { await db.setMeta('places', null); await db.setMeta('locations', data.locations || DEFAULT_LOCATIONS); }
       location.reload();
     });
   } catch (e) { toast('백업 파일을 읽을 수 없어요'); }
