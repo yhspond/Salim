@@ -34,3 +34,11 @@ export function parseSpec(text) {
   if (!m) return null;
   return { amount: m[1].replace(',', '.'), unit: m[2] };
 }
+
+// Claude AI 인식 모델 (설정에서 선택)
+export const AI_MODELS = [
+  { id: 'claude-opus-5-5', label: 'Opus 5.5', desc: '가장 정확 · 1장 약 20~30원' },
+  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', desc: '정확 · 1장 약 10~15원' },
+  { id: 'claude-haiku-5-5', label: 'Haiku 5.5', desc: '가장 저렴 · 1장 1원 안팎' },
+];
+export const DEFAULT_MODEL = 'claude-opus-5-5';

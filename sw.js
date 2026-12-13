@@ -1,8 +1,8 @@
 // 오프라인 캐시: 앱과 인식 모델을 기기에 보관. 같은 주소(앱 자신)의 파일만 다룹니다.
-const VERSION = 'salim-v2';
+const VERSION = 'salim-v3';
 const CORE = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
-  'js/app.js', 'js/db.js', 'js/dict.js', 'js/recognize.js',
+  'js/app.js', 'js/db.js', 'js/dict.js', 'js/recognize.js', 'js/ai.js', 'vendor/anthropic/sdk.mjs',
   'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 const HEAVY = [

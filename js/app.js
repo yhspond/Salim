@@ -1,6 +1,8 @@
 import { db, uid } from './db.js';
 import { DEFAULT_CATEGORIES, DEFAULT_UNITS, DEFAULT_LOCATIONS } from './dict.js';
 import * as R from './recognize.js';
+import { AI_MODELS, DEFAULT_MODEL } from './dict.js';
+const loadAI = () => import('./ai.js');
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -41,6 +43,7 @@ async function init() {
   S.units = await db.meta('units', DEFAULT_UNITS);
   S.locs = await db.meta('locations', DEFAULT_LOCATIONS);
   S.brands = await db.meta('brands', []);
+  S.ai = await db.meta('ai', { key: '', model: DEFAULT_MODEL, auto: false });
   sortCats();
   bind();
   render();
@@ -300,6 +303,12 @@ async function renderSettings() {
     </div>
     <div class="section-f">사진·물품 정보는 아이폰 안(앱 저장소)에만 저장되고, 앱은 보안 정책으로 다른 서버와 통신이 막혀 있어요. 인식 모델도 앱 안에 포함돼 있어 오프라인에서도 동작해요.</div>
 
+    <div class="section-h">AI 인식 (선택)</div>
+    <div class="list">
+      <button class="row plain" id="sAI"><div class="tx"><b>✨ Claude AI 인식</b><small>${S.ai.key ? `켜짐 · ${esc(AI_MODELS.find(m => m.id === S.ai.model)?.label || '')}${S.ai.auto ? ' · 자동 분석' : ' · 버튼 누를 때만'}` : '꺼짐 · API 키를 넣으면 켜져요'}</small></div><span class="end">${ICON.chev}</span></button>
+    </div>
+    <div class="section-f">켜면 <b>AI 분석할 때 그 사진 1장만</b> Anthropic(Claude)으로 전송돼요. 그 외 데이터는 계속 기기 밖으로 나가지 않아요.</div>
+
     <div class="section-h">관리</div>
     <div class="list">
       <button class="row plain" id="sLoc"><div class="tx"><b>보관 위치</b><small>${esc(S.locs.join(', '))}</small></div><span class="end">${ICON.chev}</span></button>
@@ -319,6 +328,7 @@ async function renderSettings() {
     <div class="list"><button class="row plain" id="sWipe"><div class="tx"><b style="color:var(--danger)">모든 데이터 삭제</b></div></button></div>
     <div class="section-f" style="text-align:center;margin-top:24px">살림창고 v1.0</div>
   `;
+  $('#sAI').onclick = openAISheet;
   $('#sLoc').onclick = () => editListSheet('보관 위치', S.locs, async v => { S.locs = v; await db.setMeta('locations', v); render(); });
   $('#sUnit').onclick = () => editListSheet('단위', S.units, async v => { S.units = v; await db.setMeta('units', v); render(); });
   $('#sOcr').onclick = async () => {
@@ -333,6 +343,39 @@ async function renderSettings() {
     await db.clear('items'); await db.clear('categories'); await db.clear('meta');
     location.reload();
   });
+}
+
+function openAISheet() {
+  const a = { ...S.ai };
+  const body = `
+    <div class="form">
+      <div class="field"><label>API 키</label><input id="aiKey" type="password" autocomplete="off" placeholder="sk-ant-..." value="${esc(a.key)}"></div>
+    </div>
+    <div class="section-f">키는 이 아이폰에만 저장돼요. 백업(JSON) 파일에도 포함되지 않아요.</div>
+    <div class="section-h">모델</div>
+    <div class="list">${AI_MODELS.map(m => `<button class="row plain" data-m="${m.id}"><div class="tx"><b>${m.label}</b><small>${m.desc}</small></div><span class="end" style="color:var(--accent);font-size:20px">${a.model === m.id ? '✓' : ''}</span></button>`).join('')}</div>
+    <div class="section-f">비용은 사진 1장 기준 대략치예요 (Console에서 실제 사용량 확인 가능).</div>
+    <div class="section-h">분석 시점</div>
+    <div class="list">
+      <button class="row plain" data-auto="0"><div class="tx"><b>버튼 누를 때만</b><small>사진 찍은 뒤 ‘AI로 분석’을 눌러야 전송</small></div><span class="end" style="color:var(--accent);font-size:20px">${!a.auto ? '✓' : ''}</span></button>
+      <button class="row plain" data-auto="1"><div class="tx"><b>사진 찍으면 바로</b><small>찍을 때마다 자동으로 전송·분석</small></div><span class="end" style="color:var(--accent);font-size:20px">${a.auto ? '✓' : ''}</span></button>
+    </div>
+    <button class="btn" id="aiSave">저장</button>
+    ${a.key ? '<button class="btn danger" id="aiOff">AI 인식 끄기 (키 삭제)</button>' : ''}
+  `;
+  const sh = sheet('Claude AI 인식', body);
+  const mark = () => {
+    $$('[data-m]', sh.el).forEach(b => $('.end', b).textContent = b.dataset.m === a.model ? '✓' : '');
+    $$('[data-auto]', sh.el).forEach(b => $('.end', b).textContent = (b.dataset.auto === '1') === a.auto ? '✓' : '');
+  };
+  $$('[data-m]', sh.el).forEach(b => b.onclick = () => { a.model = b.dataset.m; mark(); });
+  $$('[data-auto]', sh.el).forEach(b => b.onclick = () => { a.auto = b.dataset.auto === '1'; mark(); });
+  $('#aiSave', sh.el).onclick = async () => {
+    a.key = $('#aiKey', sh.el).value.trim();
+    if (a.key && !a.key.startsWith('sk-ant-')) return toast('API 키는 sk-ant- 로 시작해요');
+    S.ai = a; await db.setMeta('ai', a); sh.close(); render(); toast(a.key ? 'AI 인식이 켜졌어요' : '저장됨');
+  };
+  if (a.key) $('#aiOff', sh.el).onclick = async () => { S.ai = { ...a, key: '' }; await db.setMeta('ai', S.ai); sh.close(); render(); toast('AI 인식을 껐어요'); };
 }
 
 function editListSheet(title, arr, onSave) {
@@ -363,7 +406,7 @@ function openPhotoChooser() {
 async function addFromPhoto(file) {
   const thumb = await R.makeThumb(file);
   const draft = { id: uid(), name: '', brand: '', categoryId: null, qty: 1, unit: '개', minQty: 1, location: '', expiry: '', memo: '', photo: thumb, barcode: '' };
-  const sh = openItemSheet(draft, { isNew: true, recognizing: true });
+  const sh = openItemSheet(draft, { isNew: true, recognizing: true, file });
 
   // 1) 바코드: 이미 등록한 물품이면 바로 재고 추가 제안
   const code = await R.readBarcode(file);
@@ -380,7 +423,13 @@ async function addFromPhoto(file) {
       return;
     }
   }
-  // 2) 글자 인식
+  // 2) AI 자동 분석이 켜져 있으면 Claude로 (실패하면 기기 내 글자 인식으로)
+  if (S.ai.key && S.ai.auto) {
+    if (code && sh.alive()) sh.setBarcode(code);
+    if (await sh.runAI()) return;
+    if (!sh.alive()) return;
+  }
+  // 3) 글자 인식 (기기 내부)
   try {
     sh.setStatus('글자를 읽는 중…');
     const res = await R.readText(file, m => {
@@ -400,6 +449,7 @@ function openItemSheet(item, opts = {}) {
   const isNew = opts.isNew || !item;
   const it = item ? { ...item } : { id: uid(), name: '', brand: '', categoryId: S.catFilter || null, qty: 1, unit: '개', minQty: 1, location: '', expiry: '', memo: '', photo: null, barcode: '' };
   let fillTarget = 'name';
+  let srcFile = opts.file || null;
   const units = S.units.includes(it.unit) || !it.unit ? S.units : [...S.units, it.unit];
   const ph = it.photo ? `<img src="${URL.createObjectURL(it.photo)}" alt="">` : esc(catOf(it.categoryId)?.emoji || '📷');
   const body = `
@@ -407,6 +457,7 @@ function openItemSheet(item, opts = {}) {
       <button class="ph" id="phBtn">${ph}${opts.recognizing ? '<div class="shade"><div class="spinner"></div></div>' : ''}</button>
       <div class="status" id="recStatus">${opts.recognizing ? '<b>사진 분석 중</b><br>바코드 확인 중…' : it.photo ? '사진을 누르면 다시 찍을 수 있어요' : '사진을 눌러 추가할 수 있어요'}</div>
     </div>
+    ${S.ai.key ? `<button class="aibtn" id="aiBtn" ${it.photo ? '' : 'hidden'}>✨ AI로 분석 <small>${esc(AI_MODELS.find(m => m.id === S.ai.model)?.label || '')}</small></button><div id="newCatSug"></div>` : ''}
     <div id="ocrBox" hidden>
       <div class="picker" style="padding:8px 0 4px"><div class="lbl"><span>인식된 글자 — 눌러서 채우기</span><span class="seg"><button data-t="name" class="on">이름</button><button data-t="brand">브랜드</button></span></div><div class="chipwrap ocrchips" id="ocrChips"></div></div>
     </div>
@@ -465,7 +516,8 @@ function openItemSheet(item, opts = {}) {
     const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; if (cam) inp.capture = 'environment';
     inp.onchange = async () => {
       const f = inp.files[0]; if (!f) return;
-      it.photo = await R.makeThumb(f);
+      it.photo = await R.makeThumb(f); srcFile = f;
+      if ($('#aiBtn', el)) $('#aiBtn', el).hidden = false;
       $('#phBtn', el).innerHTML = `<img src="${URL.createObjectURL(it.photo)}" alt="">`;
     };
     inp.click();
@@ -497,8 +549,51 @@ function openItemSheet(item, opts = {}) {
     await db.del('items', it.id); S.items = S.items.filter(x => x.id !== it.id); sh.close(); render();
   });
 
+  async function runAI() {
+    const src = srcFile || it.photo;
+    if (!src) return false;
+    const btn = $('#aiBtn', el), st = $('#recStatus', el);
+    if (btn) { btn.disabled = true; btn.innerHTML = '<div class="spinner" style="width:18px;height:18px"></div> AI가 분석 중…'; }
+    if (st) st.innerHTML = '<b>AI 분석 중</b><br>사진 1장을 Claude로 보냈어요';
+    try {
+      const { analyzeWithClaude } = await loadAI();
+      const out = await analyzeWithClaude(src, { apiKey: S.ai.key, model: S.ai.model, categories: S.cats, units: S.units });
+      if (!alive) return true;
+      $('.shade', el)?.remove();
+      $('#fName', el).value = out.name;
+      if (out.brand) $('#fBrand', el).value = out.brand;
+      const cat = S.cats.find(c => c.name === out.category);
+      if (cat) { it.categoryId = ''; $(`#fCat [data-v="${cat.id}"]`, el)?.click(); }
+      if (out.unit) $(`#fUnit [data-v="${CSS.escape(out.unit)}"]`, el)?.click();
+      if (isNew && out.quantity > 0) $('#fQty', el).value = out.quantity;
+      const memo = [out.detail, out.size, out.note].filter(Boolean).join(' · ');
+      if (memo) $('#fMemo', el).value = memo;
+      const box = $('#newCatSug', el);
+      if (out.new_category && !S.cats.some(c => c.name === out.new_category) && box) {
+        box.innerHTML = `<button class="chip soft" style="margin:8px 0 0">＋ ‘${esc(out.new_category)}’ 카테고리 만들고 선택</button>`;
+        box.firstChild.onclick = async () => {
+          const c = { id: uid(), name: out.new_category, emoji: '📦', keywords: [out.name], order: S.cats.length };
+          S.cats.push(c); await db.put('categories', c); box.innerHTML = '';
+        };
+      }
+      if (st) st.innerHTML = `<b>AI가 채웠어요</b><br>맞는지 확인하고 저장하세요`;
+      if (btn) { btn.disabled = false; btn.innerHTML = '✨ 다시 분석'; }
+      return true;
+    } catch (e) {
+      console.error(e);
+      if (!alive) return true;
+      if (st) st.innerHTML = `<b>AI 분석 실패</b><br>${esc(e.message || e)}`;
+      if (btn) { btn.disabled = false; btn.innerHTML = '✨ AI로 다시 시도'; }
+      toast(e.message || 'AI 분석 실패');
+      return false;
+    }
+  }
+  if ($('#aiBtn', el)) $('#aiBtn', el).onclick = runAI;
+
   return {
     alive: () => alive,
+    runAI,
+    setBarcode: code => { $('#fCode', el).value = code; },
     close: () => sh.close(),
     setStatus: t => { const s = $('#recStatus', el); if (s) s.innerHTML = `<b>사진 분석 중</b><br>${esc(t)}`; },
     applyRecognition(a, code) {
