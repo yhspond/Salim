@@ -43,6 +43,7 @@ async function init() {
   S.units = await db.meta('units', DEFAULT_UNITS);
   S.locs = await db.meta('locations', DEFAULT_LOCATIONS);
   S.brands = await db.meta('brands', []);
+  S.title = await db.meta('title', '우리집');
   S.ai = await db.meta('ai', { key: '', model: DEFAULT_MODEL, auto: false });
   sortCats();
   bind();
@@ -86,7 +87,8 @@ function filtered() {
   if (S.catFilter) list = list.filter(i => i.categoryId === S.catFilter);
   if (S.q) {
     const q = S.q.toLowerCase();
-    list = list.filter(i => [i.name, i.brand, i.location, i.memo, catOf(i.categoryId)?.name].join(' ').toLowerCase().includes(q));
+    const words = q.split(/\s+/).filter(Boolean);
+    list = list.filter(i => { const hay = [i.name, i.brand, i.location, i.memo, i.barcode, catOf(i.categoryId)?.name].join(' ').toLowerCase(); return words.every(w => hay.includes(w)); });
   }
   const cmp = {
     recent: (a, b) => (b.createdAt || 0) - (a.createdAt || 0),
@@ -102,30 +104,44 @@ function thumbHTML(it, cls = 'thumb') {
   return `<div class="${cls}">${u ? `<img src="${u}" alt="">` : esc(catOf(it.categoryId)?.emoji || '📦')}</div>`;
 }
 
+const TITLE_SUGGESTIONS = ['우리집', '살림', '보관함', '홈 스톡', 'Home', 'Pantry'];
+const mainTitle = () => S.title || '우리집';
+
 function renderStock() {
-  const list = filtered();
   const cat = S.catFilter && catOf(S.catFilter);
   $('#view').innerHTML = `
     <div class="top">
       <button class="iconbtn" id="viewToggle" aria-label="보기 전환">${S.view === 'grid' ? ICON.list : ICON.grid}</button>
       <button class="iconbtn accent" id="addManual" aria-label="직접 추가">${ICON.plus}</button>
     </div>
-    <h1>${cat ? esc(cat.emoji + ' ' + cat.name) : '재고'}</h1>
-    <label class="search">${ICON.search}<input id="q" type="search" placeholder="이름, 브랜드, 위치 검색" value="${esc(S.q)}"></label>
-    <div class="chips" id="catChips">
-      <button class="chip ${!S.catFilter ? 'on' : ''}" data-c="">전체 ${S.items.length}</button>
-      ${S.cats.map(c => { const n = S.items.filter(i => i.categoryId === c.id).length; return n ? `<button class="chip ${S.catFilter === c.id ? 'on' : ''}" data-c="${c.id}">${esc(c.emoji)} ${esc(c.name)} ${n}</button>` : ''; }).join('')}
+    <h1>${cat ? esc(cat.emoji + ' ' + cat.name) : esc(mainTitle())}</h1>
+    <div class="sticky">
+      <label class="search">${ICON.search}<input id="q" type="search" enterkeyhint="search" placeholder="이름·브랜드·위치·메모 검색" value="${esc(S.q)}"><button id="qClear" class="qclear" ${S.q ? '' : 'hidden'} aria-label="지우기">✕</button></label>
+      <div class="chips" id="catChips">
+        <button class="chip ${!S.catFilter ? 'on' : ''}" data-c="">전체 ${S.items.length}</button>
+        ${S.cats.map(c => { const n = S.items.filter(i => i.categoryId === c.id).length; return n ? `<button class="chip ${S.catFilter === c.id ? 'on' : ''}" data-c="${c.id}">${esc(c.emoji)} ${esc(c.name)} ${n}</button>` : ''; }).join('')}
+      </div>
     </div>
-    <div class="bar"><span>${list.length}개 물품</span><button id="sortBtn">${SORTS[S.sort]} ⇅</button></div>
-    ${!list.length ? emptyHTML() : S.view === 'grid' ? `<div class="grid">${list.map(cardHTML).join('')}</div>` : `<div class="list">${list.map(rowHTML).join('')}</div>`}
+    <div id="results"></div>
   `;
   $('#viewToggle').onclick = () => { S.view = localStorage.view = S.view === 'grid' ? 'list' : 'grid'; render(); };
   $('#addManual').onclick = () => openItemSheet(null);
   const q = $('#q');
-  q.oninput = () => { S.q = q.value; const p = q.selectionStart; render(); const n = $('#q'); n.focus(); n.setSelectionRange(p, p); };
+  // 결과 영역만 다시 그려 입력창(한글 조합)이 끊기지 않게
+  q.addEventListener('input', () => { S.q = q.value; $('#qClear').hidden = !S.q; renderResults(); });
+  q.addEventListener('keydown', e => { if (e.key === 'Enter') q.blur(); });
+  $('#qClear').onclick = e => { e.preventDefault(); S.q = ''; q.value = ''; $('#qClear').hidden = true; renderResults(); q.focus(); };
   $$('#catChips .chip').forEach(b => b.onclick = () => { S.catFilter = b.dataset.c || null; render(); });
-  $('#sortBtn').onclick = () => actionSheet('정렬', Object.entries(SORTS).map(([k, v]) => ({ label: (S.sort === k ? '✓ ' : '') + v, fn: () => { S.sort = localStorage.sort = k; render(); } })));
-  bindItemEvents();
+  renderResults();
+}
+
+function renderResults() {
+  const list = filtered();
+  $('#results').innerHTML = `
+    <div class="bar"><span>${S.q ? `‘${esc(S.q)}’ 검색 결과 ` : ''}${list.length}개 물품</span><button id="sortBtn">${SORTS[S.sort]} ⇅</button></div>
+    ${!list.length ? emptyHTML() : S.view === 'grid' ? `<div class="grid">${list.map(cardHTML).join('')}</div>` : `<div class="list">${list.map(rowHTML).join('')}</div>`}`;
+  $('#sortBtn').onclick = () => actionSheet('정렬', Object.entries(SORTS).map(([k, v]) => ({ label: (S.sort === k ? '✓ ' : '') + v, fn: () => { S.sort = localStorage.sort = k; renderResults(); } })));
+  bindItemEvents($('#results'));
 }
 
 function emptyHTML() {
@@ -147,7 +163,8 @@ function cardHTML(it) {
   return `<div class="card ${st}" data-id="${it.id}">
     ${flags(it)}
     <button class="open" style="width:100%">${thumbHTML(it)}<div class="name">${esc(it.name)}</div><div class="brand">${esc(it.brand || '')}</div></button>
-    <div class="stepper"><button data-d="-1" aria-label="빼기">−</button><div class="qty"><b>${fmtQty(it.qty)}</b><small>${esc(it.unit || '')}</small></div><button data-d="1" aria-label="더하기">+</button></div>
+    ${hideQty(it) ? `<div class="tagline">${esc([catOf(it.categoryId)?.name, it.location].filter(Boolean).join(' · '))}</div>`
+      : `<div class="stepper"><button data-d="-1" aria-label="빼기">−</button><div class="qty"><b>${fmtQty(it.qty)}</b><small>${esc(it.unit || '')}</small></div><button data-d="1" aria-label="더하기">+</button></div>`}
   </div>`;
 }
 function rowHTML(it) {
@@ -155,13 +172,15 @@ function rowHTML(it) {
   const st = isOut(it) ? ' · <span style="color:var(--danger)">없음</span>' : isLow(it) ? ' · <span style="color:var(--warn)">부족</span>' : '';
   return `<div class="row" data-id="${it.id}">
     <button class="open" style="display:flex;gap:12px;align-items:center;flex:1;min-width:0;text-align:left">${thumbHTML(it, 'ic')}<div class="tx"><b>${esc(it.name)}</b><small>${esc([it.brand, c?.name, it.location].filter(Boolean).join(' · '))}${st}</small></div></button>
-    <div class="mini"><button data-d="-1">−</button><b style="min-width:42px;text-align:center">${fmtQty(it.qty)}<small style="font-weight:400;color:var(--sub);font-size:12px"> ${esc(it.unit || '')}</small></b><button data-d="1">+</button></div>
+    ${hideQty(it) ? '' : `<div class="mini"><button data-d="-1">−</button><b style="min-width:42px;text-align:center">${fmtQty(it.qty)}<small style="font-weight:400;color:var(--sub);font-size:12px"> ${esc(it.unit || '')}</small></b><button data-d="1">+</button></div>`}
   </div>`;
 }
+// 최소 수량이 없는(재고 추적 안 하는) 1개짜리 물건은 수량을 숨김 (예: 옷, 가전)
+const hideQty = it => !(Number(it.minQty) > 0) && Number(it.qty) <= 1;
 const fmtQty = n => Number.isInteger(+n) ? +n : (+n).toFixed(1);
 
-function bindItemEvents() {
-  $$('[data-id]').forEach(el => {
+function bindItemEvents(root = document) {
+  $$('[data-id]', root).forEach(el => {
     const id = el.dataset.id;
     el.querySelector('.open')?.addEventListener('click', () => openItemSheet(S.items.find(i => i.id === id)));
     el.querySelectorAll('[data-d]').forEach(b => b.onclick = () => changeQty(id, +b.dataset.d));
@@ -174,7 +193,8 @@ async function changeQty(id, d) {
   it.qty = Math.max(0, +(Number(it.qty) + d).toFixed(2));
   it.updatedAt = Date.now();
   await db.put('items', it);
-  render();
+  if (S.tab === 'stock' && $('#results')) { renderResults(); const low = S.items.filter(isLow).length; $('#buyBadge').hidden = !low; $('#buyBadge').textContent = low; }
+  else render();
 }
 
 // ---------- 장보기 ----------
@@ -303,6 +323,9 @@ async function renderSettings() {
     </div>
     <div class="section-f">사진·물품 정보는 아이폰 안(앱 저장소)에만 저장되고, 앱은 보안 정책으로 다른 서버와 통신이 막혀 있어요. 인식 모델도 앱 안에 포함돼 있어 오프라인에서도 동작해요.</div>
 
+    <div class="section-h">화면</div>
+    <div class="list"><button class="row plain" id="sTitle"><div class="tx"><b>메인 제목</b><small>${esc(mainTitle())}</small></div><span class="end">${ICON.chev}</span></button></div>
+
     <div class="section-h">AI 인식 (선택)</div>
     <div class="list">
       <button class="row plain" id="sAI"><div class="tx"><b>✨ Claude AI 인식</b><small>${S.ai.key ? `켜짐 · ${esc(AI_MODELS.find(m => m.id === S.ai.model)?.label || '')}${S.ai.auto ? ' · 자동 분석' : ' · 버튼 누를 때만'}` : '꺼짐 · API 키를 넣으면 켜져요'}</small></div><span class="end">${ICON.chev}</span></button>
@@ -329,6 +352,13 @@ async function renderSettings() {
     <div class="section-f" style="text-align:center;margin-top:24px">살림창고 v1.0</div>
   `;
   $('#sAI').onclick = openAISheet;
+  $('#sTitle').onclick = () => {
+    const sh = sheet('메인 제목', `<div class="form"><div class="field"><input id="tIn" value="${esc(mainTitle())}" maxlength="12" style="text-align:left"></div></div>
+      <div class="section-h">추천</div><div class="chipwrap">${TITLE_SUGGESTIONS.map(t => `<button class="chip" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div>
+      <button class="btn" id="tSave">저장</button>`);
+    $$('[data-t]', sh.el).forEach(b => b.onclick = () => { $('#tIn', sh.el).value = b.dataset.t; });
+    $('#tSave', sh.el).onclick = async () => { S.title = $('#tIn', sh.el).value.trim() || '우리집'; await db.setMeta('title', S.title); sh.close(); render(); };
+  };
   $('#sLoc').onclick = () => editListSheet('보관 위치', S.locs, async v => { S.locs = v; await db.setMeta('locations', v); render(); });
   $('#sUnit').onclick = () => editListSheet('단위', S.units, async v => { S.units = v; await db.setMeta('units', v); render(); });
   $('#sOcr').onclick = async () => {
@@ -483,7 +513,7 @@ function openItemSheet(item, opts = {}) {
       <div class="picker"><div class="lbl">보관 위치</div><div class="chipwrap" id="fLoc">${S.locs.map(l => `<button class="chip ${it.location === l ? 'on' : ''}" data-v="${esc(l)}">${esc(l)}</button>`).join('')}</div></div>
       <div class="field"><label>유통기한</label><input id="fExp" type="date" value="${esc(it.expiry)}"></div>
       <div class="field"><label>바코드</label><input id="fCode" value="${esc(it.barcode)}" placeholder="자동 인식" inputmode="numeric"></div>
-      <div class="field"><textarea id="fMemo" placeholder="메모 (구매처, 가격 등)">${esc(it.memo)}</textarea></div>
+      <div class="field"><textarea id="fMemo" rows="2" placeholder="메모 (구매처, 가격 등)">${esc(it.memo)}</textarea></div>
     </div>
     <button class="btn" id="fSave">${isNew ? '저장' : '변경사항 저장'}</button>
     ${!isNew ? '<button class="btn danger" id="fDel">물품 삭제</button>' : ''}
@@ -493,6 +523,9 @@ function openItemSheet(item, opts = {}) {
   let alive = true;
   sh.onClose = () => { alive = false; };
 
+  const memoEl = $('#fMemo', el);
+  const grow = () => { memoEl.style.height = 'auto'; memoEl.style.height = memoEl.scrollHeight + 'px'; };
+  memoEl.addEventListener('input', grow); requestAnimationFrame(grow);
   const single = (boxId, key, allowNone = true) => {
     $$(`#${boxId} [data-v]`, el).forEach(b => b.onclick = () => {
       const on = it[key] === b.dataset.v && allowNone;
@@ -567,7 +600,8 @@ function openItemSheet(item, opts = {}) {
       if (out.unit) $(`#fUnit [data-v="${CSS.escape(out.unit)}"]`, el)?.click();
       if (isNew && out.quantity > 0) $('#fQty', el).value = out.quantity;
       const memo = [out.detail, out.size, out.note].filter(Boolean).join(' · ');
-      if (memo) $('#fMemo', el).value = memo;
+      if (memo) { memoEl.value = memo; grow(); }
+      if (isNew && typeof out.consumable === 'boolean') $('#fMin', el).value = out.consumable ? 1 : 0;
       const box = $('#newCatSug', el);
       if (out.new_category && !S.cats.some(c => c.name === out.new_category) && box) {
         box.innerHTML = `<button class="chip soft" style="margin:8px 0 0">＋ ‘${esc(out.new_category)}’ 카테고리 만들고 선택</button>`;
@@ -608,7 +642,7 @@ function openItemSheet(item, opts = {}) {
         const map = { ml: 'ml', mL: 'ml', ML: 'ml', l: 'L', L: 'L', g: 'g', kg: 'kg', KG: 'kg', Kg: 'kg', 롤: '롤', 정: '개', 캡슐: '개', 포: '포', 병: '병', 팩: '팩', 봉: '봉' };
         const u = map[a.spec.unit];
         if (u === '롤') { $(`#fUnit [data-v="롤"]`, el)?.click(); }
-        if (!$('#fMemo', el).value) $('#fMemo', el).value = `용량 ${a.spec.amount}${a.spec.unit}`;
+        if (!memoEl.value) { memoEl.value = `용량 ${a.spec.amount}${a.spec.unit}`; grow(); }
       }
       const found = [a.name && '이름', a.brand && '브랜드', a.categoryId && '카테고리'].filter(Boolean);
       $('#recStatus', el).innerHTML = found.length ? `<b>${found.join('·')}</b> 자동 입력됨<br>맞는지 확인하고 세부 항목을 골라주세요` : '자동 입력할 정보를 찾지 못했어요.<br>아래 인식된 글자를 눌러 채워보세요.';

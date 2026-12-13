@@ -18,7 +18,7 @@ export async function analyzeWithClaude(file, { apiKey, model, categories, units
   const schema = {
     type: 'object',
     additionalProperties: false,
-    required: ['name', 'brand', 'category', 'new_category', 'detail', 'unit', 'size', 'quantity', 'note'],
+    required: ['name', 'brand', 'category', 'new_category', 'detail', 'unit', 'size', 'quantity', 'consumable', 'note'],
     properties: {
       name: { type: 'string', description: '집에서 부를 짧은 물품 이름 (예: 주방세제, 야상 재킷)' },
       brand: { type: 'string', description: '브랜드/제조사. 모르면 빈 문자열' },
@@ -28,6 +28,7 @@ export async function analyzeWithClaude(file, { apiKey, model, categories, units
       unit: { type: 'string', enum: units, description: '수량을 세는 단위' },
       size: { type: 'string', description: '용량/규격 (예: 750ml, 30롤, L 사이즈). 없으면 빈 문자열' },
       quantity: { type: 'integer', description: '사진에 보이는 개수 (기본 1)' },
+      consumable: { type: 'boolean', description: '다 쓰면 다시 사야 하는 소모품이면 true (세제, 휴지, 식품 등), 옷·가전·가구처럼 오래 쓰는 물건이면 false' },
       note: { type: 'string', description: '보관·사용 팁 등 짧은 메모. 없으면 빈 문자열' },
     },
   };

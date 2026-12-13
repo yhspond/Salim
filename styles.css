@@ -134,3 +134,8 @@ h1{font-size:34px;font-weight:800;letter-spacing:-.5px;margin:6px 0 2px}
 .aibtn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:46px;margin:10px 0 4px;border-radius:12px;background:linear-gradient(90deg,#EFE7FB,#E3EFE8);color:#4B3A8C;font-weight:600;font-size:16px}
 .aibtn small{font-weight:400;color:#7a6fa8;font-size:12px}
 .aibtn[disabled]{opacity:.7}
+.sticky{position:sticky;top:var(--safe-t);z-index:10;background:var(--bg);margin:0 -16px;padding:4px 16px 0}
+body::before{content:"";position:fixed;left:0;right:0;top:0;height:var(--safe-t);background:var(--bg);z-index:15}
+.qclear{width:20px;height:20px;border-radius:50%;background:#AEAEB2;color:#fff;font-size:11px;line-height:20px;text-align:center}
+.tagline{margin-top:10px;min-height:40px;display:flex;align-items:center;justify-content:center;font-size:13px;color:var(--sub)}
+.field textarea{min-height:48px;overflow:hidden;line-height:1.45}
