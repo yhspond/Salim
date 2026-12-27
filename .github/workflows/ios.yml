@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mac: [xcode-27, macos-26] # 아이폰 18 / 아이폰 17
+        mac: [xcode-27, macos-15]
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 25
     steps:
@@ -26,10 +26,11 @@ jobs:
         with: { name: 'shots-new-${{ matrix.mac }}', path: shots, retention-days: 14 }
   update:
     name: 업데이트
+    needs: new
     strategy:
       fail-fast: false
       matrix:
-        mac: [xcode-27, macos-26] # 아이폰 18 / 아이폰 17
+        mac: [xcode-27, macos-15]
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 25
     steps:
