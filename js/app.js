@@ -4,6 +4,7 @@ import * as R from './recognize.js';
 import { AI_MODELS, DEFAULT_MODEL } from './dict.js';
 const loadAI = () => import('./ai.js');
 import { createPlaces } from './places.js';
+import { createBoxes } from './boxes.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -31,6 +32,10 @@ const PL = createPlaces({
   countOf: (id, deep) => S.items.filter(i => deep ? PL.covers(id, i.placeId) : i.placeId === id).length,
   async onRenamed() { const ch = []; S.items.forEach(i => { if (i.placeId) { const l = PL.label(i.placeId); if (l !== i.location) { i.location = l; ch.push(i); } } }); if (ch.length) await db.putMany('items', ch); },
   async onDeleted(ids) { const ch = S.items.filter(i => ids.includes(i.placeId)); ch.forEach(i => { i.placeId = null; i.location = ''; }); if (ch.length) await db.putMany('items', ch); if (ids.includes(S.placeFilter)) S.placeFilter = null; },
+});
+const BX = createBoxes({
+  S, PL, db, uid, esc, $, $$, makeThumb: R.makeThumb, itemThumb: i => thumbHTML(i, 'ic'), render: () => render(),
+  sheet: (...a) => sheet(...a), confirmSheet: (...a) => confirmSheet(...a), toast: m => toast(m),
 });
 const urls = new Map();
 function photoUrl(it) {
@@ -159,8 +164,11 @@ function renderStock() {
 function renderResults() {
   const list = filtered();
   $('#results').innerHTML = `
+    ${S.group === 'loc' && !S.q ? '<button class="boxadd" id="boxAdd">📦 박스 만들기</button>' : ''}
     <div class="bar"><span>${S.q ? `‘${esc(S.q)}’ 검색 결과 ` : ''}${list.length}개 물품</span><button id="sortBtn">${SORTS[S.sort]} ⇅</button></div>
-    ${!list.length ? emptyHTML() : S.group === 'item' ? itemsHTML(list) : groupsHTML(list)}`;
+    ${S.group === 'item' ? (list.length ? itemsHTML(list) : emptyHTML()) : groupsHTML(list) || emptyHTML()}`;
+  BX.bind($('#results'), renderResults);
+  if ($('#boxAdd')) $('#boxAdd').onclick = () => BX.openEdit(null, PL.box(S.placeFilter)?.parentId ?? S.placeFilter);
   $$('[data-grp]', $('#results')).forEach(h => h.onclick = () => {
     const k = h.dataset.grp; S.collapsed.has(k) ? S.collapsed.delete(k) : S.collapsed.add(k);
     localStorage.collapsed = JSON.stringify([...S.collapsed]); renderResults();
@@ -172,7 +180,7 @@ function renderResults() {
 const itemsHTML = list => S.view === 'grid' ? `<div class="grid">${list.map(cardHTML).join('')}</div>` : `<div class="list">${list.map(rowHTML).join('')}</div>`;
 function placeCounts() {
   const c = {};
-  for (const i of S.items) if (i.placeId) { c[i.placeId] = (c[i.placeId] || 0) + 1; const r = PL.spot(i.placeId)?.roomId; if (r) c[r] = (c[r] || 0) + 1; }
+  for (const i of S.items) for (const id of PL.chain(i.placeId)) c[id] = (c[id] || 0) + 1;
   return c;
 }
 function groupsHTML(list) {
@@ -181,12 +189,17 @@ function groupsHTML(list) {
     for (const c of S.cats) { const its = list.filter(i => i.categoryId === c.id); if (its.length) groups.push({ key: 'c:' + c.id, title: `${c.emoji} ${c.name}`, its }); }
     const rest = list.filter(i => !catOf(i.categoryId)); if (rest.length) groups.push({ key: 'c:none', title: '미분류', its: rest });
   } else {
-    for (const id of PL.ordered()) { const its = list.filter(i => i.placeId === id); if (its.length) groups.push({ key: 'p:' + id, title: (PL.spot(id) ? '📍 ' : '🏠 ') + PL.label(id), its }); }
-    const rest = list.filter(i => !i.placeId || !PL.get(i.placeId)); if (rest.length) groups.push({ key: 'p:none', title: '위치 미지정', its: rest });
+    // 박스 안 물건은 낱개로 풀지 않고 박스 카드 하나로 묶음 (빈 박스는 검색 중이 아닐 때만)
+    const add = (key, title, its, boxes) => {
+      const bx = boxes.filter(b => !S.placeFilter || PL.covers(S.placeFilter, b.id)).map(b => ({ b, its: list.filter(i => i.placeId === b.id) })).filter(x => x.its.length || !S.q);
+      if (its.length || bx.length) groups.push({ key, title, its, bx, n: its.length + bx.reduce((s, x) => s + x.its.length, 0) });
+    };
+    for (const id of PL.ordered()) add('p:' + id, (PL.spot(id) ? '📍 ' : '🏠 ') + PL.label(id), list.filter(i => i.placeId === id), PL.boxesAt(id));
+    add('p:none', '위치 미지정', list.filter(i => !i.placeId || !PL.get(i.placeId)), PL.boxesAt(null));
   }
   return groups.map(g => {
     const closed = S.collapsed.has(g.key);
-    return `<section class="grp"><button class="grph" data-grp="${esc(g.key)}"><span>${esc(g.title)}</span><small>${g.its.length}</small><i class="${closed ? 'closed' : ''}">⌄</i></button>${closed ? '' : itemsHTML(g.its)}</section>`;
+    return `<section class="grp"><button class="grph" data-grp="${esc(g.key)}"><span>${esc(g.title)}</span><small>${g.n ?? g.its.length}</small><i class="${closed ? 'closed' : ''}">⌄</i></button>${closed ? '' : (g.bx || []).map(x => BX.cardHTML(x.b, x.its, itemsHTML)).join('') + (g.its.length ? itemsHTML(g.its) : '')}</section>`;
   }).join('');
 }
 
@@ -209,6 +222,7 @@ function cardHTML(it) {
   return `<div class="card ${st}" data-id="${it.id}">
     ${flags(it)}
     <button class="open" style="width:100%">${thumbHTML(it)}<div class="name">${esc(it.name)}</div><div class="brand">${esc(it.brand || '')}</div></button>
+    ${PL.box(it.placeId) && S.group !== 'loc' && !hideQty(it) ? `<div class="boxline">${esc(it.location)}</div>` : ''}
     ${hideQty(it) ? `<div class="tagline">${esc([catOf(it.categoryId)?.name, it.location].filter(Boolean).join(' · '))}</div>`
       : `<div class="stepper"><button data-d="-1" aria-label="빼기">−</button><div class="qty"><b>${fmtQty(it.qty)}</b><small>${esc(it.unit || '')}</small></div><button data-d="1" aria-label="더하기">+</button></div>`}
   </div>`;
@@ -715,7 +729,9 @@ async function b64ToBlob(d) { return (await fetch(d)).blob(); }
 
 async function exportJSON() {
   const items = await Promise.all(S.items.map(async i => ({ ...i, photo: i.photo ? await blobToB64(i.photo) : null })));
-  const data = { app: 'salim', version: 2, exportedAt: new Date().toISOString(), categories: S.cats, units: S.units, places: PL.exportData(), plan: PL.P.plan ? await blobToB64(PL.P.plan) : null, brands: S.brands, items };
+  const places = PL.exportData();
+  places.boxes = await Promise.all(places.boxes.map(async b => ({ ...b, photo: b.photo ? await blobToB64(b.photo) : null })));
+  const data = { app: 'salim', version: 2, exportedAt: new Date().toISOString(), categories: S.cats, units: S.units, places, plan: PL.P.plan ? await blobToB64(PL.P.plan) : null, brands: S.brands, items };
   await saveFile(new Blob([JSON.stringify(data)], { type: 'application/json' }), `살림창고-백업-${today()}.json`);
   localStorage.lastBackup = Date.now();
 }
@@ -729,6 +745,7 @@ async function importJSON(file) {
       await db.clear('items'); await db.clear('categories');
       await db.putMany('categories', data.categories); await db.putMany('items', items);
       await db.setMeta('units', data.units); await db.setMeta('brands', data.brands || []);
+      if (data.places?.boxes) data.places.boxes = await Promise.all(data.places.boxes.map(async b => ({ ...b, photo: b.photo ? await b64ToBlob(b.photo) : null })));
       if (data.places) await PL.importData(data.places, data.plan ? await b64ToBlob(data.plan) : null);
       else { await db.setMeta('places', null); await db.setMeta('locations', data.locations || DEFAULT_LOCATIONS); }
       location.reload();

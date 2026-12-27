@@ -2,12 +2,12 @@
 // 평면도 이미지와 위치 정보는 모두 이 기기(IndexedDB)에만 저장됩니다.
 export function createPlaces(ctx) {
   const { db, uid, sheet, actionSheet, confirmSheet, toast, esc, $, $$, loadImage } = ctx;
-  const P = { rooms: [], spots: [], plan: null, planUrl: null };
+  const P = { rooms: [], spots: [], boxes: [], plan: null, planUrl: null };
 
   // ---------- 데이터 ----------
   async function load(defaultRooms) {
     const saved = await db.meta('places', null);
-    if (saved) { P.rooms = saved.rooms || []; P.spots = saved.spots || []; }
+    if (saved) { P.rooms = saved.rooms || []; P.spots = saved.spots || []; P.boxes = saved.boxes || []; }
     else {
       // 예전 버전의 한 단계 위치 목록을 '방'으로 옮김
       const old = await db.meta('locations', defaultRooms);
@@ -16,24 +16,32 @@ export function createPlaces(ctx) {
     }
     setPlan(await db.meta('plan', null));
   }
-  const save = () => db.setMeta('places', { rooms: P.rooms, spots: P.spots });
+  const save = () => db.setMeta('places', { rooms: P.rooms, spots: P.spots, boxes: P.boxes });
   function setPlan(blob) {
     if (P.planUrl) URL.revokeObjectURL(P.planUrl);
     P.plan = blob; P.planUrl = blob ? URL.createObjectURL(blob) : null;
   }
   const room = id => P.rooms.find(r => r.id === id);
   const spot = id => P.spots.find(s => s.id === id);
-  const get = id => room(id) || spot(id);
+  const box = id => P.boxes.find(b => b.id === id); // {id, name, parentId(방·세부위치·null), photo}
+  const get = id => room(id) || spot(id) || box(id);
+  const parentOf = id => spot(id)?.roomId || box(id)?.parentId || null;
+  // 자기 자신부터 방까지 올라가는 목록
+  function chain(id) { const out = []; for (let x = id; x && get(x); x = parentOf(x)) out.push(x); return out; }
   const spotsOf = roomId => P.spots.filter(s => s.roomId === roomId);
-  const roomIdOf = id => (room(id) ? id : spot(id)?.roomId) || null;
+  const roomIdOf = id => chain(id).find(x => room(x)) || null;
+  const boxesAt = id => P.boxes.filter(b => (get(b.parentId) ? b.parentId : null) === id);
+  async function putBox(b) { const i = P.boxes.findIndex(x => x.id === b.id); if (i >= 0) P.boxes[i] = b; else P.boxes.push(b); await save(); }
+  async function delBox(id) { P.boxes = P.boxes.filter(b => b.id !== id); await save(); }
   function label(id) {
     const r = room(id); if (r) return r.name;
+    const b = box(id); if (b) return [label(b.parentId), `📦 ${b.name}`].filter(Boolean).join(' › ');
     const s = spot(id); if (!s) return '';
     return `${room(s.roomId)?.name || ''} › ${s.name}`;
   }
   const shortName = id => get(id)?.name || '';
-  // id가 방이면 그 방 + 세부위치 전체
-  const covers = (filterId, placeId) => placeId === filterId || (room(filterId) && spot(placeId)?.roomId === filterId);
+  // 그 위치 자체 + 그 안의 세부위치·박스 전체
+  const covers = (filterId, placeId) => chain(placeId).includes(filterId);
   // 방 순서 → 세부위치 순서
   function ordered() {
     const out = [];
@@ -86,7 +94,7 @@ export function createPlaces(ctx) {
         <div class="section-h">방 · 세부 위치</div>
         <div class="list">${P.rooms.map(r => `
           <button class="row plain" data-edit="${r.id}"><div class="tx"><b>${esc(r.name)}</b></div><span class="end">${r.x != null ? '📍' : ''}${ctx.countOf ? `<small>${ctx.countOf(r.id, true)}</small>` : ''}</span></button>
-          ${spotsOf(r.id).map(s => `<button class="row plain sub" data-edit="${s.id}"><div class="tx"><span>└ ${esc(s.name)}</span></div><span class="end">${s.x != null ? '📍' : ''}${ctx.countOf ? `<small>${ctx.countOf(s.id)}</small>` : ''}</span></button>`).join('')}
+          ${spotsOf(r.id).map(s => `<button class="row plain sub" data-edit="${s.id}"><div class="tx"><span>└ ${esc(s.name)}</span></div><span class="end">${s.x != null ? '📍' : ''}${ctx.countOf ? `<small>${ctx.countOf(s.id, true)}</small>` : ''}</span></button>`).join('')}
           <button class="row plain sub addspot" data-addspot="${r.id}"><div class="tx"><span>＋ ${esc(r.name)} 세부 위치</span></div></button>`).join('')}
           <button class="row plain" id="addRoom" style="color:var(--accent)"><div class="tx"><b>＋ 방 추가</b></div></button>
         </div>
@@ -120,10 +128,11 @@ export function createPlaces(ctx) {
         ...(P.planUrl ? [{ label: p.x != null ? '📍 평면도에서 위치 옮기기' : '📍 평면도에 표시하기', fn: () => { placing = id; draw(); toast('평면도에서 자리를 눌러주세요'); } }] : []),
         ...(p.x != null ? [{ label: '평면도에서 핀 빼기', fn: () => { p.x = p.y = null; changed(); } }] : []),
         ...(isRoom && P.rooms.indexOf(p) > 0 ? [{ label: '↑ 위로 이동', fn: () => { const i = P.rooms.indexOf(p); [P.rooms[i - 1], P.rooms[i]] = [P.rooms[i], P.rooms[i - 1]]; changed(); } }] : []),
-        { label: '삭제', fn: () => confirmSheet(`‘${label(id)}’을(를) 삭제할까요?${isRoom && spotsOf(id).length ? ' 세부 위치도 함께 삭제돼요.' : ''} 이곳의 물품은 ‘위치 미지정’이 돼요.`, '삭제', async () => {
+        { label: '삭제', fn: () => confirmSheet(`‘${label(id)}’을(를) 삭제할까요?${isRoom && spotsOf(id).length ? ' 세부 위치도 함께 삭제돼요.' : ''} 이곳의 물품과 박스는 ‘위치 미지정’이 돼요.`, '삭제', async () => {
           const gone = isRoom ? [id, ...spotsOf(id).map(s => s.id)] : [id];
           P.rooms = P.rooms.filter(r => !gone.includes(r.id)); P.spots = P.spots.filter(s => !gone.includes(s.id));
-          await ctx.onDeleted(gone); changed();
+          P.boxes.forEach(b => { if (gone.includes(b.parentId)) b.parentId = null; });
+          await ctx.onDeleted(gone); await ctx.onRenamed(); changed();
         }) },
       ]);
     }
@@ -173,18 +182,22 @@ export function createPlaces(ctx) {
 
   // ---------- 물품 입력창의 위치 선택 ----------
   // 방 칩 → (선택된 방의) 세부위치 칩, + 평면도에서 고르기
-  function pickerHTML(selId) {
-    const rid = roomIdOf(selId);
+  function pickerHTML(selId, { boxes = true } = {}) {
+    const rid = roomIdOf(selId), on = chain(selId);
+    // 방을 고르면 그 방의 박스, 아직 안 골랐으면 위치 없는 박스
+    const bx = boxes ? P.boxes.filter(b => roomIdOf(b.id) === rid) : [];
     return `<div class="picker"><div class="lbl"><span>보관 위치</span>${P.planUrl ? '<button class="textbtn" id="locMap" style="padding:0;font-size:13px">🗺️ 평면도에서 고르기</button>' : ''}</div>
       <div class="chipwrap" id="locRooms">${P.rooms.map(r => `<button class="chip ${rid === r.id ? 'on' : ''}" data-room="${r.id}">${esc(r.name)}</button>`).join('')}</div>
-      <div class="chipwrap spots" id="locSpots">${rid ? spotsOf(rid).map(s => `<button class="chip ${selId === s.id ? 'on' : ''}" data-spot="${s.id}">└ ${esc(s.name)}</button>`).join('') : ''}</div></div>`;
+      <div class="chipwrap spots" id="locSpots">${rid ? spotsOf(rid).map(s => `<button class="chip ${on.includes(s.id) ? 'on' : ''}" data-spot="${s.id}">└ ${esc(s.name)}</button>`).join('') : ''}</div>
+      <div class="chipwrap spots" id="locBoxes">${bx.map(b => `<button class="chip ${selId === b.id ? 'on' : ''}" data-inbox="${b.id}">📦 ${esc(b.name)}</button>`).join('')}</div></div>`;
   }
-  function bindPicker(root, get_, set_) {
-    const box = $('#locRooms', root).closest('.picker');
-    const redraw = () => { box.outerHTML = pickerHTML(get_()); bindPicker(root, get_, set_); };
-    $$('[data-room]', box).forEach(b => b.onclick = () => { set_(roomIdOf(get_()) === b.dataset.room ? null : b.dataset.room); redraw(); });
-    $$('[data-spot]', box).forEach(b => b.onclick = () => { set_(get_() === b.dataset.spot ? roomIdOf(b.dataset.spot) : b.dataset.spot); redraw(); });
-    if ($('#locMap', box)) $('#locMap', box).onclick = () => openMapPicker(get_(), id => { set_(id); redraw(); });
+  function bindPicker(root, get_, set_, opts) {
+    const wrap = $('#locRooms', root).closest('.picker');
+    const redraw = () => { wrap.outerHTML = pickerHTML(get_(), opts); bindPicker(root, get_, set_, opts); };
+    $$('[data-room]', wrap).forEach(b => b.onclick = () => { set_(roomIdOf(get_()) === b.dataset.room ? null : b.dataset.room); redraw(); });
+    $$('[data-inbox]', wrap).forEach(b => b.onclick = () => { set_(get_() === b.dataset.inbox ? parentOf(b.dataset.inbox) : b.dataset.inbox); redraw(); });
+    $$('[data-spot]', wrap).forEach(b => b.onclick = () => { set_(get_() === b.dataset.spot ? roomIdOf(b.dataset.spot) : b.dataset.spot); redraw(); });
+    if ($('#locMap', wrap)) $('#locMap', wrap).onclick = () => openMapPicker(get_(), id => { set_(id); redraw(); });
   }
   function openMapPicker(selId, onPick) {
     const s = sheet('평면도에서 위치 선택', `<div class="section-f" style="margin:0 4px 8px">핀을 눌러 위치를 고르세요</div>${planHTML({ selected: selId })}
@@ -193,11 +206,11 @@ export function createPlaces(ctx) {
   }
 
   // ---------- 백업 ----------
-  function exportData() { return { rooms: P.rooms, spots: P.spots }; }
+  function exportData() { return { rooms: P.rooms, spots: P.spots, boxes: P.boxes }; }
   async function importData(d, planBlob) {
-    P.rooms = d?.rooms || []; P.spots = d?.spots || []; await save();
+    P.rooms = d?.rooms || []; P.spots = d?.spots || []; P.boxes = d?.boxes || []; await save();
     setPlan(planBlob || null); await db.setMeta('plan', planBlob || null);
   }
 
-  return { P, load, label, shortName, get, room, spot, spotsOf, roomIdOf, covers, ordered, findByLabel, planHTML, bindPlan, openManager, pickerHTML, bindPicker, exportData, importData };
+  return { P, load, box, boxesAt, putBox, delBox, chain, label, shortName, get, room, spot, spotsOf, roomIdOf, covers, ordered, findByLabel, planHTML, bindPlan, openManager, pickerHTML, bindPicker, exportData, importData };
 }
