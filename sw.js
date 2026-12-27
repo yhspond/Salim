@@ -1,5 +1,5 @@
 // 오프라인 캐시: 앱과 인식 모델을 기기에 보관. 같은 주소(앱 자신)의 파일만 다룹니다.
-const VERSION = 'salim-v7';
+const VERSION = 'salim-v8';
 const MODELS = 'salim-models-v1'; // 인식 모델(17MB)은 따로 보관: 앱을 업데이트해도 다시 받지 않음
 const CORE = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',

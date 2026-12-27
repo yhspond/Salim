@@ -1,4 +1,4 @@
-import { db, uid } from './db.js';
+import { db, uid, lost } from './db.js';
 import { DEFAULT_CATEGORIES, DEFAULT_UNITS, DEFAULT_LOCATIONS } from './dict.js';
 import * as R from './recognize.js';
 import { AI_MODELS, DEFAULT_MODEL } from './dict.js';
@@ -65,6 +65,7 @@ async function init() {
   sortCats();
   bind();
   render();
+  if (lost.count) toast(`읽지 못한 사진이 ${lost.count}장 있어요`);
   if ('serviceWorker' in navigator && location.protocol !== 'file:') keepUpdated();
   if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
 }
