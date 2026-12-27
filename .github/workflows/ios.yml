@@ -12,17 +12,25 @@ concurrency:
 jobs:
   new:
     name: 새로 사용
-    runs-on: xcode-27
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [xcode-27, macos-26] # 아이폰 18 / 아이폰 17
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - run: python3 tests/ios/run.py --app "$PWD" --out shots
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: shots-new, path: shots, retention-days: 14 }
+        with: { name: 'shots-new-${{ matrix.mac }}', path: shots, retention-days: 14 }
   update:
     name: 업데이트
-    runs-on: xcode-27
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [xcode-27, macos-26] # 아이폰 18 / 아이폰 17
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -32,4 +40,4 @@ jobs:
           python3 tests/ios/run.py --app "$PWD" --from "$PWD/../old" --out shots
       - if: always()
         uses: actions/upload-artifact@v4
-        with: { name: shots-update, path: shots, retention-days: 14 }
+        with: { name: 'shots-update-${{ matrix.mac }}', path: shots, retention-days: 14 }
