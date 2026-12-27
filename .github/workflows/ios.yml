@@ -1,0 +1,35 @@
+# 앱을 올릴 때마다 가상 아이폰(사파리)에서 자동 확인. 가짜 데이터만 사용.
+name: iPhone 테스트
+on:
+  push:
+    paths-ignore: ['README.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  new:
+    name: 새로 사용
+    runs-on: xcode-27
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/ios/run.py --app "$PWD" --out shots
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: shots-new, path: shots, retention-days: 14 }
+  update:
+    name: 업데이트
+    runs-on: xcode-27
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 20 }
+      - run: |
+          mkdir ../old && git archive 2eef120 | tar x -C ../old
+          python3 tests/ios/run.py --app "$PWD" --from "$PWD/../old" --out shots
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: shots-update, path: shots, retention-days: 14 }
