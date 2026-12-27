@@ -65,8 +65,21 @@ async function init() {
   sortCats();
   bind();
   render();
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') keepUpdated();
   if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
+}
+// 앱을 열거나 다시 볼 때마다 새 버전을 확인하고, 준비되면 스스로 새 화면으로 바꿈
+async function keepUpdated() {
+  const sw = navigator.serviceWorker;
+  let hadOld = !!sw.controller;
+  let ready = false;
+  const apply = () => { if (ready && !$('#sheetHost').children.length && document.activeElement?.id !== 'q') location.reload(); }; // 입력 중에는 미룸
+  sw.addEventListener('controllerchange', () => { if (hadOld) { ready = true; apply(); } hadOld = true; });
+  try {
+    const reg = await sw.register('sw.js', { updateViaCache: 'none' });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { apply(); reg.update().catch(() => {}); } });
+    (await sw.ready).active?.postMessage('models');
+  } catch { }
 }
 const sortCats = () => S.cats.sort((a, b) => a.order - b.order);
 const catOf = id => S.cats.find(c => c.id === id);
