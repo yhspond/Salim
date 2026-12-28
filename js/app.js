@@ -120,7 +120,7 @@ function filtered() {
   if (S.q) {
     const q = S.q.toLowerCase();
     const words = q.split(/\s+/).filter(Boolean);
-    list = list.filter(i => { const hay = [i.name, i.brand, i.location, i.memo, i.barcode, catOf(i.categoryId)?.name].join(' ').toLowerCase(); return words.every(w => hay.includes(w)); });
+    list = list.filter(i => { const hay = [i.name, i.brand, i.location, i.memo, i.efficacy, i.barcode, catOf(i.categoryId)?.name].join(' ').toLowerCase(); return words.every(w => hay.includes(w)); });
   }
   const cmp = {
     recent: (a, b) => (b.createdAt || 0) - (a.createdAt || 0),
@@ -549,6 +549,9 @@ async function addFromPhoto(file) {
   }
 }
 
+// 의약품 전용 항목
+const MED = [['efficacy', '효능·효과'], ['dosage', '복용방법'], ['caution', '주의사항']];
+const isMedCat = id => /의약|약품|상비약|영양제|^약/.test(catOf(id)?.name || '');
 function openItemSheet(item, opts = {}) {
   const isNew = opts.isNew || !item;
   const it = item ? { ...item } : { id: uid(), placeId: S.placeFilter || null, name: '', brand: '', categoryId: S.catFilter || null, qty: 1, unit: '개', minQty: 1, location: '', expiry: '', memo: '', photo: null, barcode: '' };
@@ -589,6 +592,11 @@ function openItemSheet(item, opts = {}) {
       <div class="field"><label>바코드</label><input id="fCode" value="${esc(it.barcode)}" placeholder="자동 인식" inputmode="numeric"></div>
       <div class="field"><textarea id="fMemo" rows="2" placeholder="메모 (구매처, 가격 등)">${esc(it.memo)}</textarea></div>
     </div>
+    <div id="medBox" hidden>
+      <div class="section-h">약 정보</div>
+      <div class="form">${MED.map(([k, l]) => `<div class="field med"><label>${l}</label><textarea data-med="${k}" rows="1" placeholder="직접 입력하거나 AI로 분석">${esc(it[k] || '')}</textarea></div>`).join('')}</div>
+      <div class="section-f">AI가 채운 내용은 틀릴 수 있어요. 복용 전에 포장·설명서나 약사에게 꼭 확인하세요.</div>
+    </div>
     <button class="btn" id="fSave">${isNew ? '저장' : '변경사항 저장'}</button>
     ${!isNew ? '<button class="btn danger" id="fDel">물품 삭제</button>' : ''}
   `;
@@ -598,13 +606,18 @@ function openItemSheet(item, opts = {}) {
   sh.onClose = () => { alive = false; };
 
   const memoEl = $('#fMemo', el);
-  const grow = () => { memoEl.style.height = 'auto'; memoEl.style.height = memoEl.scrollHeight + 'px'; };
-  memoEl.addEventListener('input', grow); requestAnimationFrame(grow);
+  const areas = $$('textarea', el);
+  const grow = () => areas.forEach(t => { t.style.height = 'auto'; if (t.scrollHeight) t.style.height = t.scrollHeight + 'px'; });
+  areas.forEach(t => t.addEventListener('input', grow));
+  const medIn = k => $(`[data-med="${k}"]`, el);
+  const showMed = () => { $('#medBox', el).hidden = !isMedCat(it.categoryId) && !MED.some(([k]) => medIn(k).value.trim()); grow(); };
+  requestAnimationFrame(showMed);
   const single = (boxId, key, allowNone = true) => {
     $$(`#${boxId} [data-v]`, el).forEach(b => b.onclick = () => {
       const on = it[key] === b.dataset.v && allowNone;
       it[key] = on ? '' : b.dataset.v;
       $$(`#${boxId} [data-v]`, el).forEach(x => x.classList.toggle('on', x.dataset.v === it[key]));
+      if (key === 'categoryId') showMed();
     });
   };
   single('fCat', 'categoryId', false); single('fUnit', 'unit', false);
@@ -641,6 +654,7 @@ function openItemSheet(item, opts = {}) {
     it.expiry = $('#fExp', el).value;
     it.barcode = $('#fCode', el).value.trim();
     it.memo = $('#fMemo', el).value.trim();
+    MED.forEach(([k]) => { it[k] = medIn(k).value.trim(); });
     it.location = it.placeId ? PL.label(it.placeId) : '';
     it.updatedAt = Date.now();
     if (isNew) { it.createdAt = Date.now(); it.purchasedAt = today(); }
@@ -677,6 +691,13 @@ function openItemSheet(item, opts = {}) {
       if (isNew && out.quantity > 0) $('#fQty', el).value = out.quantity;
       const memo = [out.detail, out.size, out.note].filter(Boolean).join(' · ');
       if (memo) { memoEl.value = memo; grow(); }
+      const med = isMedCat(it.categoryId);
+      if (med) {
+        const d = out.med_expiry || '';
+        if (/^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(new Date(d))) $('#fExp', el).value = d;
+        MED.forEach(([k]) => { if (out['med_' + k]) medIn(k).value = out['med_' + k]; });
+        showMed();
+      }
       if (isNew && typeof out.consumable === 'boolean') $('#fMin', el).value = out.consumable ? 1 : 0;
       const box = $('#newCatSug', el);
       if (out.new_category && !S.cats.some(c => c.name === out.new_category) && box) {
@@ -686,7 +707,7 @@ function openItemSheet(item, opts = {}) {
           S.cats.push(c); await db.put('categories', c); box.innerHTML = '';
         };
       }
-      if (st) st.innerHTML = `<b>AI가 채웠어요</b><br>맞는지 확인하고 저장하세요`;
+      if (st) st.innerHTML = `<b>AI가 채웠어요</b><br>${med && !$('#fExp', el).value ? '유통기한은 사진에서 못 찾았어요. 직접 넣어주세요' : '맞는지 확인하고 저장하세요'}`;
       if (btn) { btn.disabled = false; btn.innerHTML = '✨ 다시 분석'; }
       return true;
     } catch (e) {
@@ -768,9 +789,9 @@ async function importJSON(file) {
 }
 
 async function exportCSV() {
-  const head = ['이름', '브랜드', '카테고리', '수량', '단위', '최소수량', '상태', '보관위치', '유통기한', '구매일', '바코드', '메모', '등록일', '수정일'];
+  const head = ['이름', '브랜드', '카테고리', '수량', '단위', '최소수량', '상태', '보관위치', '유통기한', '구매일', '바코드', '메모', ...MED.map(m => m[1]), '등록일', '수정일'];
   const d = t => t ? new Date(t).toISOString().slice(0, 10) : '';
-  const rows = S.items.map(i => [i.name, i.brand, catOf(i.categoryId)?.name, i.qty, i.unit, i.minQty, isOut(i) ? '없음' : isLow(i) ? '부족' : '충분', i.location, i.expiry, i.purchasedAt, i.barcode, i.memo, d(i.createdAt), d(i.updatedAt)]);
+  const rows = S.items.map(i => [i.name, i.brand, catOf(i.categoryId)?.name, i.qty, i.unit, i.minQty, isOut(i) ? '없음' : isLow(i) ? '부족' : '충분', i.location, i.expiry, i.purchasedAt, i.barcode, i.memo, ...MED.map(m => i[m[0]] || ''), d(i.createdAt), d(i.updatedAt)]);
   const csv = '﻿' + [head, ...rows].map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
   await saveFile(new Blob([csv], { type: 'text/csv' }), `살림-${today()}.csv`);
 }

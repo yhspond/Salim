@@ -190,3 +190,8 @@ body::before{content:"";position:fixed;left:0;right:0;top:0;height:var(--safe-t)
 .pk.on .ck{background:var(--accent);border-color:var(--accent)}.pk.on .ck::after{content:"✓"}
 .packbar{position:sticky;bottom:calc(-24px - var(--safe-b));margin:0 -16px;padding:1px 16px calc(12px + var(--safe-b));background:var(--bg)}
 .packbar .btn{margin-top:10px}
+
+/* 약 정보 */
+.field.med{flex-direction:column;align-items:stretch;gap:0;padding-top:10px}
+.field.med label{width:auto;font-size:13px;color:var(--sub)}
+.field.med textarea{min-height:40px;padding:4px 0 12px;flex:none}
