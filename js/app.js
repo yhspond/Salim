@@ -557,6 +557,7 @@ function openItemSheet(item, opts = {}) {
   const it = item ? { ...item } : { id: uid(), placeId: S.placeFilter || null, name: '', brand: '', categoryId: S.catFilter || null, qty: 1, unit: '개', minQty: 1, location: '', expiry: '', memo: '', photo: null, barcode: '' };
   let fillTarget = 'name';
   let srcFile = opts.file || null;
+  let backFile = null; // 의약품 뒷면: 분석에만 쓰고 저장하지 않음
   const units = S.units.includes(it.unit) || !it.unit ? S.units : [...S.units, it.unit];
   const ph = it.photo ? `<img src="${URL.createObjectURL(it.photo)}" alt="">` : esc(catOf(it.categoryId)?.emoji || '📷');
   const body = `
@@ -594,6 +595,7 @@ function openItemSheet(item, opts = {}) {
     </div>
     <div id="medBox" hidden>
       <div class="section-h">약 정보</div>
+      ${S.ai.key ? '<button class="aibtn" id="backBtn" style="margin:0 0 10px">📷 뒷면도 찍어서 함께 분석</button>' : ''}
       <div class="form">${MED.map(([k, l]) => `<div class="field med"><label>${l}</label><textarea data-med="${k}" rows="1" placeholder="직접 입력하거나 AI로 분석">${esc(it[k] || '')}</textarea></div>`).join('')}</div>
       <div class="section-f">AI가 채운 내용은 틀릴 수 있어요. 복용 전에 포장·설명서나 약사에게 꼭 확인하세요.</div>
     </div>
@@ -644,6 +646,16 @@ function openItemSheet(item, opts = {}) {
     inp.click();
   }
 
+  if ($('#backBtn', el)) $('#backBtn', el).onclick = () => {
+    if (!srcFile && !it.photo) return toast('앞면 사진을 먼저 찍어주세요');
+    const pick = cam => {
+      const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; if (cam) inp.capture = 'environment';
+      inp.onchange = () => { if (inp.files[0]) { backFile = inp.files[0]; runAI({ medOnly: true }); } };
+      inp.click();
+    };
+    actionSheet('유통기한·복용법이 적힌 면을 찍어주세요', [{ label: '📷 뒷면 찍기', fn: () => pick(true) }, { label: '🖼️ 앨범에서 선택', fn: () => pick(false) }]);
+  };
+
   $('#fSave', el).onclick = async () => {
     it.name = $('#fName', el).value.trim();
     it.brand = $('#fBrand', el).value.trim();
@@ -672,25 +684,30 @@ function openItemSheet(item, opts = {}) {
     await db.del('items', it.id); S.items = S.items.filter(x => x.id !== it.id); sh.close(); render();
   });
 
-  async function runAI() {
+  // medOnly: 뒷면을 더한 분석. 이미 입력된 이름·메모 등은 두고 약 정보와 빈 칸만 채움
+  async function runAI({ medOnly = false } = {}) {
     const src = srcFile || it.photo;
     if (!src) return false;
-    const btn = $('#aiBtn', el), st = $('#recStatus', el);
+    const btn = $('#aiBtn', el), st = $('#recStatus', el), bk = $('#backBtn', el);
+    if (bk) { bk.disabled = true; if (backFile) bk.innerHTML = '<div class="spinner" style="width:18px;height:18px"></div> 앞·뒷면을 함께 분석 중…'; }
+    const bkDone = t => { if (bk) { bk.disabled = false; bk.textContent = t; } };
     if (btn) { btn.disabled = true; btn.innerHTML = '<div class="spinner" style="width:18px;height:18px"></div> AI가 분석 중…'; }
-    if (st) st.innerHTML = '<b>AI 분석 중</b><br>사진 1장을 Claude로 보냈어요';
+    if (st) st.innerHTML = '<b>AI 분석 중</b><br>사진 ' + (backFile ? 2 : 1) + '장을 Claude로 보냈어요';
     try {
       const { analyzeWithClaude } = await loadAI();
-      const out = await analyzeWithClaude(src, { apiKey: S.ai.key, model: S.ai.model, categories: S.cats, units: S.units });
+      const out = await analyzeWithClaude(src, { apiKey: S.ai.key, model: S.ai.model, categories: S.cats, units: S.units, back: backFile });
       if (!alive) return true;
       $('.shade', el)?.remove();
-      $('#fName', el).value = out.name;
-      if (out.brand) $('#fBrand', el).value = out.brand;
+      const empty = i => !medOnly || !i.value.trim();
+      if (empty($('#fName', el))) $('#fName', el).value = out.name;
+      if (out.brand && empty($('#fBrand', el))) $('#fBrand', el).value = out.brand;
       const cat = S.cats.find(c => c.name === out.category);
-      if (cat) { it.categoryId = ''; $(`#fCat [data-v="${cat.id}"]`, el)?.click(); }
-      if (out.unit) $(`#fUnit [data-v="${CSS.escape(out.unit)}"]`, el)?.click();
-      if (isNew && out.quantity > 0) $('#fQty', el).value = out.quantity;
+      if (cat && !medOnly) { it.categoryId = ''; $(`#fCat [data-v="${cat.id}"]`, el)?.click(); }
+      if (out.unit && !medOnly) $(`#fUnit [data-v="${CSS.escape(out.unit)}"]`, el)?.click();
+      if (isNew && !medOnly && out.quantity > 0) $('#fQty', el).value = out.quantity;
       const memo = [out.detail, out.size, out.note].filter(Boolean).join(' · ');
-      if (memo) { memoEl.value = memo; grow(); }
+      if (memo && empty(memoEl)) { memoEl.value = memo; grow(); }
+      if (medOnly && /다른 제품/.test(out.note)) toast('앞면과 뒷면이 다른 제품으로 보여요');
       const med = isMedCat(it.categoryId);
       if (med) {
         const d = out.med_expiry || '';
@@ -698,9 +715,9 @@ function openItemSheet(item, opts = {}) {
         MED.forEach(([k]) => { if (out['med_' + k]) medIn(k).value = out['med_' + k]; });
         showMed();
       }
-      if (isNew && typeof out.consumable === 'boolean') $('#fMin', el).value = out.consumable ? 1 : 0;
+      if (isNew && !medOnly && typeof out.consumable === 'boolean') $('#fMin', el).value = out.consumable ? 1 : 0;
       const box = $('#newCatSug', el);
-      if (out.new_category && !S.cats.some(c => c.name === out.new_category) && box) {
+      if (out.new_category && !medOnly && !S.cats.some(c => c.name === out.new_category) && box) {
         box.innerHTML = `<button class="chip soft" style="margin:8px 0 0">＋ ‘${esc(out.new_category)}’ 카테고리 만들고 선택</button>`;
         box.firstChild.onclick = async () => {
           const c = { id: uid(), name: out.new_category, emoji: '📦', keywords: [out.name], order: S.cats.length };
@@ -709,17 +726,19 @@ function openItemSheet(item, opts = {}) {
       }
       if (st) st.innerHTML = `<b>AI가 채웠어요</b><br>${med && !$('#fExp', el).value ? '유통기한은 사진에서 못 찾았어요. 직접 넣어주세요' : '맞는지 확인하고 저장하세요'}`;
       if (btn) { btn.disabled = false; btn.innerHTML = '✨ 다시 분석'; }
+      bkDone(backFile ? '✓ 뒷면까지 분석했어요 · 다시 찍기' : '📷 뒷면도 찍어서 함께 분석');
       return true;
     } catch (e) {
       console.error(e);
       if (!alive) return true;
       if (st) st.innerHTML = `<b>AI 분석 실패</b><br>${esc(e.message || e)}`;
       if (btn) { btn.disabled = false; btn.innerHTML = '✨ AI로 다시 시도'; }
+      bkDone('📷 뒷면도 찍어서 함께 분석');
       toast(e.message || 'AI 분석 실패');
       return false;
     }
   }
-  if ($('#aiBtn', el)) $('#aiBtn', el).onclick = runAI;
+  if ($('#aiBtn', el)) $('#aiBtn', el).onclick = () => runAI();
 
   return {
     alive: () => alive,

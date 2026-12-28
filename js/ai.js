@@ -1,4 +1,4 @@
-// Claude AI 인식 (선택 기능). 사용자가 켰을 때만, 고른 사진 1장을 Anthropic API로 보냅니다.
+// Claude AI 인식 (선택 기능). 사용자가 켰을 때만, 고른 사진(1장, 의약품은 뒷면 포함 2장)을 Anthropic API로 보냅니다.
 // API 키는 이 기기(IndexedDB)에만 저장되고, 요청은 api.anthropic.com 으로만 갑니다.
 import { Anthropic } from '../vendor/anthropic/sdk.mjs';
 import { loadImage } from './recognize.js';
@@ -6,13 +6,13 @@ export { AI_MODELS, DEFAULT_MODEL } from './dict.js';
 
 
 
-async function photoBase64(file) {
-  const c = await loadImage(file, 1024); // 1024px로 줄여 토큰(비용) 절약
+async function photoBase64(file, max = 1024) { // 1024px로 줄여 토큰(비용) 절약
+  const c = await loadImage(file, max);
   const url = c.toDataURL('image/jpeg', 0.85);
   return url.slice(url.indexOf(',') + 1);
 }
 
-export async function analyzeWithClaude(file, { apiKey, model, categories, units }) {
+export async function analyzeWithClaude(file, { apiKey, model, categories, units, back = null }) {
   const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true, maxRetries: 1, timeout: 60_000 });
   const catNames = categories.map(c => c.name);
   const schema = {
@@ -47,7 +47,9 @@ export async function analyzeWithClaude(file, { apiKey, model, categories, units
       role: 'user',
       content: [
         { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: await photoBase64(file) } },
-        { type: 'text', text: '이 물품을 재고 목록에 등록하려고 해요. 정보를 채워주세요.' },
+        // 뒷면은 작은 글씨를 읽어야 해서 조금 크게
+        ...(back ? [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: await photoBase64(back, 1568) } }] : []),
+        { type: 'text', text: '이 물품을 재고 목록에 등록하려고 해요. 정보를 채워주세요.' + (back ? ' 첫 번째는 앞면, 두 번째는 같은 의약품의 뒷면(또는 설명서) 사진이에요. 같은 물건이니 개수를 두 번 세지 말고, 두 장을 함께 읽어 유통기한과 효능·복용방법·주의사항을 채워주세요. 두 사진이 서로 다른 제품이면 뒷면 내용은 쓰지 말고 note에 “앞면과 뒷면이 다른 제품으로 보여요”라고 적어주세요.' : '') },
       ],
     }],
   };
